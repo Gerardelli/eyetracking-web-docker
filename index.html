@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Eye Gaze Tracker Web</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; color: #fff; font-family: sans-serif; }
+        canvas { display: block; position: absolute; top: 0; left: 0; z-index: 10; }
+        /* Efecto espejo para la visualización local del usuario */
+        #videoElement { position: absolute; top: 10px; left: 10px; width: 256px; border: 1px solid #333; z-index: 5; transform: scaleX(-1); }
+        #info { position: absolute; top: 200px; left: 10px; z-index: 20; color: #aaa; }
+    </style>
+</head>
+<body>
+    <video id="videoElement" autoplay playsinline></video>
+    <canvas id="overlay"></canvas>
+    <div id="info">Iniciando cámara web...</div>
+
+    <script>
+        const video = document.getElementById('videoElement');
+        const canvas = document.getElementById('overlay');
+        const ctx = canvas.getContext('2d');
+        const info = document.getElementById('info');
+        
+        // Canvas en memoria (offscreen) para extraer los frames del video
+        const offscreenCanvas = document.createElement('canvas');
+        const offscreenCtx = offscreenCanvas.getContext('2d');
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        const ws = new WebSocket(`ws://${location.host}/ws`);
+
+        // Solicitar acceso a la cámara web del cliente
+        navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+            .then(stream => {
+                video.srcObject = stream;
+                video.play();
+                info.innerText = "Cámara lista. Conectando al servidor...";
+            })
+            .catch(err => {
+                info.innerText = "Error accediendo a la cámara: " + err.message;
+            });
+
+        ws.onopen = () => {
+            info.innerText = "Presiona 'C' para iniciar calibración";
+            sendFrameLoop(); // Inicia el ciclo de envío
+        };
+
+        function sendFrameLoop() {
+            if (ws.readyState === WebSocket.OPEN && video.readyState === video.HAVE_ENOUGH_DATA) {
+                // Dibujar el video en el canvas oculto
+                offscreenCanvas.width = video.videoWidth;
+                offscreenCanvas.height = video.videoHeight;
+                offscreenCtx.drawImage(video, 0, 0, offscreenCanvas.width, offscreenCanvas.height);
+                
+                // Comprimir a JPEG (calidad 0.6 para reducir latencia) y enviar
+                const dataURL = offscreenCanvas.toDataURL('image/jpeg', 0.6);
+                ws.send(JSON.stringify({ action: "process_frame", image: dataURL }));
+            } else {
+                // Reintentar si el WebSocket o el video aún no están listos
+                requestAnimationFrame(sendFrameLoop);
+            }
+        }
+
+        ws.onmessage = function(event) {
+            const data = JSON.parse(event.data);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (data.calibrating) {
+                const [nx, ny] = data.calib_point;
+                const px = nx * canvas.width;
+                const py = ny * canvas.height;
+                
+                ctx.beginPath();
+                ctx.arc(px, py, 15, 0, 2 * Math.PI);
+                ctx.fillStyle = data.collecting ? '#00c8ff' : '#00ff78';
+                ctx.fill();
+                
+                if (data.collecting) {
+                    ctx.beginPath();
+                    ctx.arc(px, py, 15 + (data.progress * 20), 0, 2 * Math.PI);
+                    ctx.strokeStyle = 'white';
+                    ctx.stroke();
+                }
+                info.innerText = `Calibrando... Presiona ESPACIO mirando al punto. Progreso: ${(data.progress*100).toFixed(0)}%`;
+            } 
+            else if (data.gaze) {
+                const [nx, ny] = data.gaze;
+                const px = nx * canvas.width;
+                const py = ny * canvas.height;
+                
+                ctx.beginPath();
+                ctx.arc(px, py, 40, 0, 2 * Math.PI);
+                ctx.strokeStyle = '#00ff78';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                
+                ctx.beginPath();
+                ctx.arc(px, py, 5, 0, 2 * Math.PI);
+                ctx.fillStyle = '#00ff78';
+                ctx.fill();
+                
+                info.innerText = `Gaze: (${px.toFixed(0)}, ${py.toFixed(0)}) | Presiona 'C' para recalibrar`;
+            } else {
+                info.innerText = "Presiona 'C' para iniciar calibración";
+            }
+            
+            // Solicitar el envío del siguiente frame de forma sincronizada tras la respuesta
+            requestAnimationFrame(sendFrameLoop);
+        };
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() === 'c') {
+                ws.send(JSON.stringify({ action: "start_calibration" }));
+            }
+            if (e.key === ' ' || e.code === 'Space') {
+                ws.send(JSON.stringify({ action: "collect_point" }));
+            }
+        });
+    </script>
+</body>
+</html>
