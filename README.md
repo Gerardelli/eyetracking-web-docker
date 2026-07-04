@@ -100,3 +100,57 @@ Para probar el entorno debemos ver en que dirección se inicializó, si bien con
     docker logs -f et-container 
 ```
 El acceso será con la dirección localhost:8000
+
+## 7. Experimento, análisis del boundig box/área útil de rastreo
+La imagen Docker despliega un servicio para calibración de dispositivos de seguimiento ocular (para este escenario una cámara web). Un paso antes de implementar el servicio es evaluar el **boundig box** o el área útil de rastreo, es decir, si despues de la calibración de 9 puntos el seguimiento ocular puede llegar a los bordes de de área que será empleada en una página web.
+
+Para ello se realiza el análisis de 15 tomas de las cuatro esquinas que conforman los puntos de referencia del bounding box.
+
+### 7.1 Instrucciones para el Evaluador
+
+1. **Despliegue y Acceso**: Inicie el contenedor Docker y acceda a [http://localhost:8000](http://localhost:8000) utilizando un navegador web basado en Chromium o Safari. Conceda los permisos de cámara.
+
+2. **Estandarización del Viewport (Crítico)**: Antes de iniciar, coloque el navegador en Pantalla Completa (`F11` en Windows, `Cmd + Ctrl + F en macOS` o en su defecto `Cmd + mayus + 5`). Esto garantiza que el área de renderizado HTML coincida con la resolución física del monitor, eliminando la "zona ciega" vertical generada por la barra de tareas del sistema operativo.
+
+3. **Calibración**: Presione la tecla C para iniciar. Siga el punto verde en pantalla y presione la barra espaciadora manteniendo la mirada fija para capturar los 9 puntos de calibración.
+
+4. **Recolección de Datos**: Una vez calibrado el modelo, dirija la mirada de forma aleatoria hacia las 4 esquinas de la pantalla. Se debe mantener una fijación visual constante (entre 150 ms y 1500 ms) en cada zona para registrar la coordenada calculada.
+
+### 7.2 Estructura de Datos Requerida (CSV)
+
+Los datos recolectados deben estructurarse en un archivo llamado `dataset_esquinas.csv` en la raíz del proyecto. Es requisito metodológico registrar exactamente **15 mediciones por cuadrante** para asegurar la validez de la varianza estadística.
+
+**Formato requerido** (`dataset_esquinas.csv`):
+```csv
+esquina,x,y
+Superior Izquierda,0,83
+Superior Izquierda,0,0
+Superior Izquierda,26,0
+...
+Superior Derecha,1440,80
+Superior Derecha,1107,73
+...
+Inferior Izquierda,0,780
+...
+Inferior Derecha,1440,780
+```
+
+### 7.3 Script de Análisis Automatizado
+
+Para procesar el CSV y obtener las métricas objetivas (Cobertura del Bounding Box, Dispersión, Error Espacial y Tasa de Saturación/Clamping), ejecute el siguiente script provisto en el repositorio. *Archivo*: `analisis_reproducibilidad.py`.
+
+Para la ejecución de la prueba estadística en su máquina local, asegúrese de tener instaladas las dependencias y ejecute:
+```bash
+python analisis_reproducibilidad.py
+```
+
+# 8 Resultados
+
+### 8.1 Cobertura del Área de Rastreo
+*Significado*: Representa el "lienzo" útil donde tu sistema es capaz de ubicar el cursor ocular.
+*Interpretación*: El seguimiento horizontal es total (cubre los 1440 píxeles del monitor). El seguimiento vertical se detiene en 780. Esto confirma que el sistema no tiene "zonas muertas" internas; simplemente está mapeando el 100% del espacio HTML disponible (viewport), descontando el espacio que ocupan las barras del sistema operativo y las pestañas del navegador.
+
+### 8.2 Dispersión (Desviación Estándar)
+*Significado*: Mide la precisión (o el jittering/temblor) del cursor cuando el evaluador intenta mantener la mirada fija en un solo punto.
+*Interpretación*: En las esquinas derechas, la desviación horizontal es alta (86.9 px y 80.88 px). En un experimento de usabilidad, esto significa que el usuario tendrá problemas para activar botones pequeños en el lado derecho de la pantalla, ya que el cursor ocular estará "saltando" en un radio de casi 80 píxeles alrededor del objetivo.
+
